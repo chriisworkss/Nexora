@@ -1,0 +1,108 @@
+import {describe,expect,it} from 'vitest';
+import {seed} from '../../src/data/catalog';
+import {analytics} from '../../src/retail/analysis';
+import {createBackup,validateBackup} from '../../src/retail/backup';
+import {demoSnapshot} from '../../src/retail/demo';
+import {csv} from '../../src/retail/export';
+import {adjust,available,inventoryAt} from '../../src/retail/inventory';
+import {advancePurchase,advanceTransfer,closeShift,createPurchase,createTransfer,moveCash,openShift,receivePurchase,shiftTotals} from '../../src/retail/operations';
+import {actorContext,mainBranch,upgrade,walkInId} from '../../src/retail/seed';
+import {completeSale,confirmOnline,posQuote,processReturn,transitionOrder} from '../../src/retail/sales';
+import type {PosDraft,Purchase,Transfer} from '../../src/retail/models';
+
+const ctx=actorContext(undefined,'2026-11-30T06:00:00.000Z');
+const fresh=()=>upgrade(seed());
+const uuid=()=>crypto.randomUUID();
+const filter={branch:'',category:'',channel:'',cashier:'',payment:'',from:'',to:'',period:'Day' as const};
+
+describe('retail stock and financial transactions',()=>{
+  it('preserves a legacy cart, custom stock, theme and history in the migration',()=>{
+    const legacy=seed();
+    legacy.theme='dark';legacy.products[0].variants[0].inventory=27;
+    const product=legacy.products[0],variant=product.variants[0];
+    legacy.cart=[{productId:product.id,variantId:variant.id,quantity:2}];legacy.wishlist=[product.id];
+    const d=upgrade(legacy);
+    expect(d.theme).toBe('dark');expect(d.cart).toEqual(legacy.cart);expect(d.wishlist).toEqual(legacy.wishlist);
+    expect(available(inventoryAt(d,mainBranch,variant.id))).toBe(27);
+    expect(d.orders[0].sales?.fulfillment).toBe('Fulfilled');
+    expect(variant.barcode).toBeUndefined();expect(d.products[0].variants[0].barcode).toBeTruthy();
+  });
+  it('reserves an online order, rejects illegal transitions and deducts once on fulfillment',()=>{
+    const d=fresh(), p=d.products[0],v=p.variants[0], id=uuid();
+    const b=inventoryAt(d,mainBranch,v.id)!;
+    d.cart=[{productId:p.id,variantId:v.id,quantity:2}];
+    const start=b.onHand;
+    confirmOnline(d,ctx,id,'standard','demo-wallet');
+    confirmOnline(d,ctx,id,'standard','demo-wallet');
+    expect([b.onHand,b.reserved,available(b)]).toEqual([start,2,start-2]);
+    expect(()=>transitionOrder(d,ctx,id,'Delivered')).toThrow(/transition/);
+    transitionOrder(d,ctx,id,'Processing');transitionOrder(d,ctx,id,'Shipped');transitionOrder(d,ctx,id,'Shipped');
+    expect([b.onHand,b.reserved]).toEqual([start-2,0]);
+    expect(d.retail.movements.filter(m=>m.type==='Online order fulfillment')).toHaveLength(1);
+    transitionOrder(d,ctx,id,'Delivered');
+    expect(analytics(d,filter).channels.some(c=>c.name==='Online store'&&c.value>0)).toBe(true);
+  });
+  it('releases an online cancellation without selling stock and rejects overselling',()=>{
+    const d=fresh(), p=d.products[0],v=p.variants[0], id=uuid(), b=inventoryAt(d,mainBranch,v.id)!;
+    d.cart=[{productId:p.id,variantId:v.id,quantity:b.onHand+1}];
+    expect(()=>confirmOnline(d,ctx,id,'standard','demo-wallet')).toThrow(/available stock/);
+    expect(d.retail.movements.some(m=>m.type==='Online order reservation')).toBe(false);
+    d.cart[0].quantity=1;
+    confirmOnline(d,ctx,id,'standard','demo-cod');transitionOrder(d,ctx,id,'Cancelled');
+    expect([b.onHand,b.reserved]).toEqual([v.inventory,0]);expect(d.orders[0].sales?.paymentStatus).toBe('Voided');
+    expect(analytics(d,filter).channels).toEqual([]);
+  });
+  it('deduplicates POS completion, prevents over-returns and reconciles split cash',()=>{
+    const d=fresh(), p=d.products[0],v=p.variants[0],balance=inventoryAt(d,mainBranch,v.id)!;
+    const shift=openShift(d,ctx,d.retail.registers[0].id,d.retail.employees[1].id,100000);
+    const draft:PosDraft={id:uuid(),branchId:mainBranch,customerId:walkInId,lines:[{productId:p.id,variantId:v.id,quantity:2,discount:200}],notes:'Split sample',discount:300,points:0};
+    const {totals}=posQuote(d,draft);
+    const tenders=[{method:'Cash' as const,amount:400000,tendered:410000},{method:'GCash' as const,amount:totals.total-400000,tendered:totals.total-400000}];
+    expect(()=>completeSale(d,ctx,{...draft,lines:[{...draft.lines[0],quantity:100}]},tenders,shift.id)).toThrow(/available/);
+    const sale=completeSale(d,ctx,draft,tenders,shift.id);
+    expect(completeSale(d,ctx,draft,tenders,shift.id).id).toBe(sale.id);
+    expect(balance.onHand).toBe(v.inventory-2);expect(d.orders.filter(o=>o.id===sale.id)).toHaveLength(1);
+    expect(()=>completeSale(d,ctx,{...draft,notes:'changed'},tenders,shift.id)).toThrow(/already used/);
+    const input={id:uuid(),orderId:sale.id,shiftId:shift.id,reason:'Demo return',items:[{variantId:v.id,quantity:1,condition:'Sellable' as const,restock:true}]};
+    const refund=processReturn(d,ctx,input);
+    expect(processReturn(d,ctx,input).id).toBe(refund.id);
+    expect(refund.total).toBe(Math.round(totals.total/2));expect(balance.onHand).toBe(v.inventory-1);
+    expect(()=>processReturn(d,ctx,{...input,id:uuid(),items:[{...input.items[0],quantity:2}]})).toThrow(/remaining returnable/);
+    expect(()=>moveCash(d,ctx,shift.id,'Withdrawal',1000000,'Too large')).toThrow(/expected cash/);
+    moveCash(d,ctx,shift.id,'Deposit',10000,'Demo top-up');
+    const expected=shiftTotals(d,shift).expected;
+    expect(expected).toBe(510000-refund.refunds.find(r=>r.method==='Cash')!.amount);
+    const closed=closeShift(d,ctx,shift.id,expected+215);expect(closed.closing!-closed.expected!).toBe(215);
+    expect(analytics(d,filter).refund).toBe(refund.total);
+  });
+  it('receives supplier stock once, transfers with no destination availability in transit, and records discrepancies',()=>{
+    const d=fresh(), vendor=d.retail.suppliers[0],variant=vendor.products[0],dest=d.retail.branches[1].id;
+    const source=inventoryAt(d,mainBranch,variant.variantId)!,target=inventoryAt(d,dest,variant.variantId)!;
+    const starting=source.onHand,startTo=target.onHand;
+    const purchase:Purchase={id:uuid(),supplierId:vendor.id,branchId:mainBranch,status:'Draft',createdAt:ctx.at,expected:'2026-12-07',discount:0,expenses:0,lines:[{variantId:variant.variantId,ordered:5,received:0,cost:variant.cost}],receipts:[]};
+    createPurchase(d,ctx,purchase);expect(source.onHand).toBe(starting);
+    for(const status of ['Submitted','Approved','Ordered'] as const)advancePurchase(d,ctx,purchase.id,status);
+    const batch=[{variantId:variant.variantId,quantity:2}], receipt=uuid();
+    receivePurchase(d,ctx,purchase.id,receipt,batch);receivePurchase(d,ctx,purchase.id,receipt,batch);
+    expect(purchase.status).toBe('Partially received');
+    expect(()=>receivePurchase(d,ctx,purchase.id,uuid(),[{...batch[0],quantity:4}])).toThrow(/outstanding/);
+    receivePurchase(d,ctx,purchase.id,uuid(),[{...batch[0],quantity:3}]);expect(source.onHand).toBe(starting+5);
+    const transfer:Transfer={id:uuid(),from:mainBranch,to:dest,status:'Draft',createdAt:ctx.at,note:'Store replenishment',lines:[{variantId:variant.variantId,quantity:3,cost:0}]};
+    createTransfer(d,ctx,transfer);
+    for(const status of ['Requested','Approved','In transit'] as const)advanceTransfer(d,ctx,transfer.id,status);
+    expect([source.onHand,target.onHand]).toEqual([starting+2,startTo]);advanceTransfer(d,ctx,transfer.id,'Received');
+    expect([source.onHand,target.onHand]).toEqual([starting+2,startTo+3]);
+    adjust(d,ctx,{branchId:dest,variantId:variant.variantId,type:'Stock adjustment',countType:'Physical',reason:'Physical count',delta:startTo+2});
+    expect(d.retail.counts[0]).toMatchObject({counted:startTo+2,expected:startTo+3});expect(target.onHand).toBe(startTo+2);
+  });
+  it('validates and reconciles backups and escapes formula-like CSV values',()=>{
+    const data=demoSnapshot(), backup=createBackup(data);
+    const restored=validateBackup(backup);
+    expect(restored.orders.map(o=>o.id)).toEqual(data.orders.map(o=>o.id));
+    expect(restored.retail.movements).toEqual(data.retail.movements);
+    expect(analytics(restored,filter).channels.map(c=>c.name)).toEqual(expect.arrayContaining(['Online store','Physical POS']));
+    const tampered=JSON.parse(backup);tampered.data.retail.balances[0].onHand++;
+    expect(()=>validateBackup(JSON.stringify(tampered))).toThrow(/reconcile/);
+    expect(csv([['=1+1','  +SUM(2,3)','@formula','ordinary',-4]])).toContain(`"'=1+1","'  +SUM(2,3)","'@formula","ordinary","-4"`);
+  });
+});

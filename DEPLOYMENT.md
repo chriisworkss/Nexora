@@ -1,0 +1,10 @@
+# Deploy to Cloudflare Pages
+
+1. Create or select the GitHub repository for the contents of this folder. The requested project name is `NEXORA-Commerce`. The supplied repository is [chriisworkss/Nexora](https://github.com/chriisworkss/Nexora). Publish from the approved dedicated repository.
+2. In Cloudflare Pages, create an application through Git integration and choose that repository. Set the production branch to `main`, framework to React / Vite, build command to `npm run build`, output directory to `dist` and root to the dedicated repository root. The app requires no environment variables. The repository specifies Node 22 in `.node-version`.
+3. Before publishing on a different hostname, update the canonical origin in `scripts/seo.mjs`, the metadata in `index.html` and the sitemap URL in `public/robots.txt`. The committed example assumes `https://nexora-commerce.pages.dev`.
+4. Deploy from Git and confirm the build log and live deployment separately. Load nested product, admin, POS, purchase and tracking URLs directly, change a sample cart, refresh and verify theme and data on the deployed origin. The Pages public asset tree excludes source, test fixtures, future backend drafts and browser data.
+5. The build copies `public/` and writes route-specific HTML, Open Graph metadata, canonical URLs and `sitemap.xml`. The targeted `_redirects` rule preserves the tracking shell for order references. Pages serves generated route files and automatically serves the SPA entry point for other unmatched routes. Unknown URLs show the in-app 404 and can receive HTTP 200 through the fallback.
+6. Revert the Git change or use Pages rollbacks if a release fails. Browser data is scoped to the deployment origin.
+
+[Cloudflare React guide](https://developers.cloudflare.com/pages/framework-guides/deploy-a-react-site/) · [Cloudflare Pages redirects](https://developers.cloudflare.com/pages/configuration/redirects/) · [Pages SPA rendering](https://developers.cloudflare.com/pages/configuration/serving-pages/#single-page-application-spa-rendering)

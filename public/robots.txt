@@ -1,0 +1,8 @@
+User-agent: *
+Disallow: /admin
+Disallow: /pos
+Disallow: /checkout
+Disallow: /account
+Disallow: /cart
+Disallow: /tracking
+Sitemap: https://nexora-commerce.pages.dev/sitemap.xml

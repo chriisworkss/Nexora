@@ -1,0 +1,3 @@
+# Cloudflare Pages serves emitted route files and supplies its default SPA fallback.
+# Preserve the tracking page's metadata for locally generated order references.
+/tracking/:reference /tracking/ 200
