@@ -208,7 +208,7 @@ test('retail deep links and mobile, tablet and desktop work in both modes',async
   test.setTimeout(90000);
   const routeMap=[
     ['/admin/products','Products'],['/admin/categories','Categories'],['/admin/inventory','Inventory'],['/admin/inventory/movements','Stock movements'],
-    ['/admin/inventory/transfers','Stock transfers'],['/admin/inventory/adjustments','Adjustments and counts'],['/admin/orders','Orders'],
+    ['/admin/inventory/transfers','Stock transfers'],['/admin/inventory/transfers/','Stock transfers'],['/admin/inventory/adjustments','Adjustments and counts'],['/admin/orders','Orders'],
     ['/admin/purchases','Purchases'],['/admin/suppliers','Suppliers'],['/admin/customers','Customers'],['/admin/sales','Sales analytics'],['/admin/reports','Reports'],
     ['/admin/employees','Employees'],['/admin/branches','Branches'],['/admin/registers','Registers'],['/admin/promotions','Discounts'],['/admin/audit-logs','Audit logs'],['/admin/settings','Store settings'],
     ['/pos','Point of sale'],['/pos/transactions','POS transactions'],['/pos/register','Cash registers'],['/pos/returns','Returns and refunds'],['/pos/receipts','Receipt history'],

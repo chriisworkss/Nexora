@@ -4,6 +4,8 @@ An integrated omnichannel retail platform combining an electronics storefront, p
 
 **Frontend-only demonstration.** NEXORA is a fictional Philippine retailer. Accounts, employee roles, payments, refunds, orders, inventory and multi-branch operations are simulated in one browser. Use fictional information. Production backend integration is planned. See the [future Supabase integration guide](BACKEND_INTEGRATION.md).
 
+[Live storefront](https://nexora-commerce.pages.dev/) · [Point of sale](https://nexora-commerce.pages.dev/pos/) · [Retail management](https://nexora-commerce.pages.dev/admin/)
+
 ![NEXORA storefront](docs/screenshots/storefront.webp)
 
 | Point of sale | Retail management |

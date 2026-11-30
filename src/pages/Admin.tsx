@@ -41,7 +41,8 @@ export default function Admin(){
   const [params]=useSearchParams();
   const location=useLocation();
   const {branchId,actorId,role,collapsed,select}=useRetailSession();
-  const area=areas.find(a=>pathFor(a.id)===location.pathname&&a.id!=='overview')??areas.find(a=>a.id===params.get('view'))??areas[0];
+  const pathname=location.pathname.replace(/\/+$/,'');
+  const area=areas.find(a=>pathFor(a.id)===pathname&&a.id!=='overview')??areas.find(a=>a.id===params.get('view'))??areas[0];
   const [editing,setEditing]=useState<string|null>(null);
   const [error,setError]=useState('');
   const [status,setStatus]=useState('');
